@@ -6,15 +6,21 @@ import { Gauge } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase';
 import { ref, set, serverTimestamp } from 'firebase/database';
+import { updateTripETA, checkDelays, checkProximityNotifications } from '@/lib/trip-manager';
+import type { StudentJson as StudentType } from '@/lib/data';
 
 interface SpeedTrackerProps {
     busId: string;
+    tripActive?: boolean;
+    busName?: string;
+    students?: StudentType[];
 }
 
-export function SpeedTracker({ busId }: SpeedTrackerProps) {
+export function SpeedTracker({ busId, tripActive = false, busName = '', students = [] }: SpeedTrackerProps) {
     const [speed, setSpeed] = useState<number | null>(null);
     const { toast, dismiss } = useToast();
     const speedToastId = useRef<string | null>(null);
+    const tripCheckCounter = useRef(0);
 
     useEffect(() => {
         let watchId: number;
@@ -50,6 +56,21 @@ export function SpeedTracker({ busId }: SpeedTrackerProps) {
                     } catch (error) {
                         console.error("Error writing location to RTDB:", error);
                     }
+
+                    // Trip-aware ETA updates (throttled internally by trip-manager)
+                    if (tripActive && students.length > 0) {
+                        tripCheckCounter.current++;
+                        const busLocation = { latitude, longitude, speed: currentSpeed };
+
+                        // Update ETA on every GPS tick (trip-manager handles throttling)
+                        await updateTripETA(busId, busLocation, students);
+
+                        // Check delays and proximity every 3rd GPS tick to reduce load
+                        if (tripCheckCounter.current % 3 === 0) {
+                            await checkDelays(busId, busName, busLocation, students);
+                            await checkProximityNotifications(busId, busName, busLocation, students);
+                        }
+                    }
                 },
                 (error) => {
                     // Only log errors that aren't timeout related (silent fail for demo mode)
@@ -70,7 +91,7 @@ export function SpeedTracker({ busId }: SpeedTrackerProps) {
                 dismiss(speedToastId.current);
             }
         };
-    }, [busId, toast, dismiss]);
+    }, [busId, tripActive, students, busName, toast, dismiss]);
 
     return (
         <Card>

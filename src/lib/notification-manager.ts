@@ -1,7 +1,7 @@
 import { db } from './firebase';
 import { ref, set, push, onValue, remove, get, query, orderByChild, limitToLast, Database } from 'firebase/database';
 
-export type NotificationType = 
+export type NotificationType =
   | 'student_boarded'
   | 'student_exited'
   | 'intruder_alert'
@@ -72,7 +72,7 @@ export async function createNotification(
 ): Promise<string> {
   const notificationsRef = ref(db, `notifications/${userId}`);
   const newNotificationRef = push(notificationsRef);
-  
+
   const notification: Omit<Notification, 'id'> = {
     userId,
     type,
@@ -84,12 +84,12 @@ export async function createNotification(
     metadata,
     actionUrl
   };
-  
+
   await set(newNotificationRef, notification);
-  
+
   // Send browser notification if enabled
   await sendBrowserNotification(userId, title, message, priority);
-  
+
   return newNotificationRef.key!;
 }
 
@@ -105,7 +105,7 @@ async function sendBrowserNotification(
   // Check if browser notifications are enabled
   const prefs = await getNotificationPreferences(userId);
   if (!prefs.browserNotifications) return;
-  
+
   // Check if permission is granted
   if (typeof window !== 'undefined' && 'Notification' in window) {
     if (Notification.permission === 'granted') {
@@ -117,7 +117,7 @@ async function sendBrowserNotification(
         requireInteraction: priority === 'critical',
         silent: !prefs.soundEnabled
       };
-      
+
       new Notification(title, options);
     }
   }
@@ -142,11 +142,11 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
 export async function getNotificationPreferences(userId: string): Promise<NotificationPreferences> {
   const prefsRef = ref(db, `notificationPreferences/${userId}`);
   const snapshot = await get(prefsRef);
-  
+
   if (snapshot.exists()) {
     return { ...DEFAULT_PREFERENCES, ...snapshot.val() };
   }
-  
+
   // Set default preferences if not exists
   await set(prefsRef, DEFAULT_PREFERENCES);
   return DEFAULT_PREFERENCES;
@@ -178,13 +178,13 @@ export async function markNotificationAsRead(userId: string, notificationId: str
 export async function markAllNotificationsAsRead(userId: string): Promise<void> {
   const notificationsRef = ref(db, `notifications/${userId}`);
   const snapshot = await get(notificationsRef);
-  
+
   if (snapshot.exists()) {
     const updates: { [key: string]: boolean } = {};
     snapshot.forEach((child) => {
       updates[`${child.key}/read`] = true;
     });
-    
+
     await set(notificationsRef, updates);
   }
 }
@@ -215,10 +215,10 @@ export async function getNotifications(userId: string, limit: number = 50): Prom
     orderByChild('timestamp'),
     limitToLast(limit)
   );
-  
+
   const snapshot = await get(notificationsQuery);
   const notifications: Notification[] = [];
-  
+
   if (snapshot.exists()) {
     snapshot.forEach((child) => {
       notifications.push({
@@ -227,7 +227,7 @@ export async function getNotifications(userId: string, limit: number = 50): Prom
       });
     });
   }
-  
+
   // Sort by timestamp descending (newest first)
   return notifications.sort((a, b) => b.timestamp - a.timestamp);
 }
@@ -248,10 +248,10 @@ export function subscribeToNotifications(
   onNotification: (notifications: Notification[]) => void
 ): () => void {
   const notificationsRef = ref(db, `notifications/${userId}`);
-  
+
   const unsubscribe = onValue(notificationsRef, (snapshot) => {
     const notifications: Notification[] = [];
-    
+
     if (snapshot.exists()) {
       snapshot.forEach((child) => {
         notifications.push({
@@ -260,11 +260,11 @@ export function subscribeToNotifications(
         });
       });
     }
-    
+
     // Sort by timestamp descending (newest first)
     onNotification(notifications.sort((a, b) => b.timestamp - a.timestamp));
   });
-  
+
   return unsubscribe;
 }
 
@@ -324,7 +324,7 @@ export async function notifyIntruderAlert(
       `/dashboard`
     )
   );
-  
+
   await Promise.all(promises);
 }
 
@@ -345,7 +345,7 @@ export async function notifyEmergency(
       `/dashboard`
     )
   );
-  
+
   await Promise.all(promises);
 }
 
@@ -366,8 +366,48 @@ export async function notifyBusDelay(
       `/dashboard/parent`
     )
   );
-  
+
   await Promise.all(promises);
+}
+
+/**
+ * Notify parent that bus is ~5 minutes from their child's pickup location
+ */
+export async function notifyBusApproaching(
+  parentId: string,
+  studentName: string,
+  busName: string,
+  etaMinutes: number
+): Promise<string> {
+  return createNotification(
+    parentId,
+    'eta_update',
+    '🚌 Bus Approaching!',
+    `${busName} is approximately ${etaMinutes} minute${etaMinutes !== 1 ? 's' : ''} away from ${studentName}'s pickup point. Please be ready!`,
+    'high',
+    { studentName, busName, etaMinutes },
+    `/dashboard/parent`
+  );
+}
+
+/**
+ * Notify parent that bus with their child is ~5 minutes from school
+ */
+export async function notifyApproachingSchool(
+  parentId: string,
+  studentName: string,
+  busName: string,
+  etaMinutes: number
+): Promise<string> {
+  return createNotification(
+    parentId,
+    'eta_update',
+    '🏫 Arriving at School!',
+    `${busName} carrying ${studentName} is approximately ${etaMinutes} minute${etaMinutes !== 1 ? 's' : ''} from school.`,
+    'medium',
+    { studentName, busName, etaMinutes },
+    `/dashboard/parent`
+  );
 }
 
 /**
@@ -376,10 +416,10 @@ export async function notifyBusDelay(
 export async function cleanupOldNotifications(userId: string): Promise<void> {
   const notifications = await getNotifications(userId, 1000);
   const thirtyDaysAgo = Date.now() - (30 * 24 * 60 * 60 * 1000);
-  
+
   const deletePromises = notifications
     .filter(n => n.timestamp < thirtyDaysAgo)
     .map(n => deleteNotification(userId, n.id));
-  
+
   await Promise.all(deletePromises);
 }
