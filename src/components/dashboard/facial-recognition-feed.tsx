@@ -13,13 +13,13 @@ import { db } from '@/lib/firebase';
 import { ref as dbRef, push, set, query, orderByChild, equalTo, limitToLast, get, update, endBefore } from 'firebase/database';
 import { format } from 'date-fns';
 import * as tf from '@tensorflow/tfjs';
-import { 
-  detectFacesClient, 
-  extractFaceCrop, 
-  generateFaceEmbeddingClient,
-  matchFace,
-  generateStableFaceId,
-  type StoredFaceEmbedding 
+import {
+    detectFacesClient,
+    extractFaceCrop,
+    generateFaceEmbeddingClient,
+    matchFace,
+    generateStableFaceId,
+    type StoredFaceEmbedding
 } from '@/lib/face-detection-client';
 
 interface FacialRecognitionFeedProps {
@@ -106,28 +106,28 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
 
         // Load stored face embeddings in the background for fast client-side matching
         const embeddingsRef = dbRef(db, 'faceEmbeddings');
-        
+
         // Set loaded immediately so UI doesn't block
         setEmbeddingsLoaded(true);
-        
+
         // Load embeddings in background
         (async () => {
             try {
                 console.log('🔄 Loading face embeddings in background...');
                 const snapshot = await get(embeddingsRef);
-                
+
                 if (snapshot.exists()) {
                     const embeddingsData = snapshot.val();
                     const embeddings: StoredFaceEmbedding[] = [];
-                    
+
                     for (const studentId in embeddingsData) {
                         const data = embeddingsData[studentId];
-                        
+
                         // Support both new multi-angle format and old single-embedding format
                         if (data.studentName) {
                             let primaryEmbedding: number[] | null = null;
                             let allEmbeddings: Array<{ embedding: number[]; uid: string; angle: number }> | undefined;
-                            
+
                             if (data.embeddings && Array.isArray(data.embeddings) && data.embeddings.length > 0) {
                                 // New multi-angle format
                                 const mappedEmbeddings = data.embeddings.map((emb: any) => ({
@@ -135,24 +135,24 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                                     uid: emb.uid,
                                     angle: emb.angle || 0
                                 }));
-                                
+
                                 allEmbeddings = mappedEmbeddings;
-                                
+
                                 // Use primary embedding or first one
                                 primaryEmbedding = data.primaryEmbedding || mappedEmbeddings[0].embedding;
-                                
+
                                 console.log(`✓ Loaded ${mappedEmbeddings.length} multi-angle embeddings for ${data.studentName}`);
                             } else if (data.embedding) {
                                 // Old single-embedding format
                                 primaryEmbedding = Array.isArray(data.embedding) ? data.embedding : Array.from(data.embedding);
                                 console.log(`✓ Loaded single embedding for ${data.studentName}`);
                             }
-                            
+
                             // Validate primary embedding
                             if (primaryEmbedding) {
-                                const validEmbedding = primaryEmbedding.length === 512 && 
-                                                      primaryEmbedding.some((v: number) => !isNaN(v) && isFinite(v));
-                                
+                                const validEmbedding = primaryEmbedding.length === 512 &&
+                                    primaryEmbedding.some((v: number) => !isNaN(v) && isFinite(v));
+
                                 if (validEmbedding) {
                                     embeddings.push({
                                         studentId: data.studentId || studentId,
@@ -168,10 +168,10 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                             }
                         }
                     }
-                    
+
                     setStoredEmbeddings(embeddings);
                     console.log(`✅ Successfully loaded ${embeddings.length} face embeddings for matching`);
-                    
+
                     if (embeddings.length === 0) {
                         console.warn('⚠️ No valid embeddings found. Students need to register their faces.');
                     }
@@ -192,12 +192,12 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                 if (snapshot.exists()) {
                     const allStudentFaces: any = snapshot.val();
                     const faces: RegisteredFace[] = [];
-                    
+
                     for (const studentId in allStudentFaces) {
                         const studentData = allStudentFaces[studentId];
                         if (studentData.photos && studentData.photos.length > 0) {
                             studentData.photos.forEach((photoDataUri: string) => {
-                                 faces.push({
+                                faces.push({
                                     name: studentData.name,
                                     photoDataUri: photoDataUri
                                 });
@@ -212,7 +212,7 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
             }
         })();
     }, []);
-    
+
     const requestLocation = useCallback(async () => {
         try {
             const status = await navigator.permissions.query({ name: 'geolocation' });
@@ -244,16 +244,16 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
             console.log("Camera startup already in progress or already initialized");
             return;
         }
-        
+
         setIsCameraStarting(true);
-        
+
         try {
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
                 throw new Error('Camera not supported in this browser');
             }
 
             // Try to get camera stream first, permission check may not work on all browsers
-            const stream = await navigator.mediaDevices.getUserMedia({ 
+            const stream = await navigator.mediaDevices.getUserMedia({
                 video: {
                     width: { ideal: 1280 },
                     height: { ideal: 720 },
@@ -261,18 +261,18 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                     frameRate: { ideal: 15 } // Reduce frame rate for better performance
                 }
             });
-            
+
             setHasCameraPermission(true);
             if (videoRef.current) {
                 videoRef.current.srcObject = stream;
-                
+
                 // Only show success toast once
                 throttledToast('camera-connected', {
                     title: 'Camera Connected',
                     description: 'Face recognition is now active.',
                     className: 'bg-green-100 border-green-300 text-green-800'
                 }, 10000);
-                
+
                 // Set up proper video initialization
                 videoRef.current.onloadedmetadata = () => {
                     if (videoRef.current) {
@@ -288,7 +288,7 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
             setHasCameraPermission(false);
 
             let errorMessage = 'Please enable camera permissions to use this feature.';
-            
+
             if (error instanceof Error) {
                 if (error.name === 'NotAllowedError') {
                     errorMessage = 'Camera access was denied. Please click the camera icon in your browser address bar and allow camera access.';
@@ -329,7 +329,7 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
             videoRef.current.srcObject = null;
         }
     }, []);
-    
+
     useEffect(() => {
         let cleanupFn: (() => void) | undefined;
         // Only allow camera access for primary sessions
@@ -345,12 +345,12 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
     const handleRecognitionEvent = useCallback(async (face: Face, snapshotDataUrl: string) => {
         const now = Date.now();
         const recognitionCooldown = 60000; // 1 minute cooldown per UID
-    
+
         if (now - (lastRecognitionTime.current[face.uid] || 0) < recognitionCooldown) {
             return;
         }
         lastRecognitionTime.current[face.uid] = now;
-    
+
         try {
             if (face.name && !face.isWrongBus) {
                 const student = studentsOnBus.find(s => s.name === face.name);
@@ -372,7 +372,7 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                 });
 
                 // ADAPTIVE LEARNING: Store recognition event with embedding for continuous improvement
-                if (face.embedding && face.confidence > 0.35) { // Only store high-confidence matches
+                if (face.embedding && face.matchConfidence && face.matchConfidence > 0.50) { // Only store genuinely good matches
                     const recognitionHistoryRef = dbRef(db, `recognitionHistory/${student.studentId}/${now}`);
                     await set(recognitionHistoryRef, {
                         embedding: Array.from(face.embedding),
@@ -381,7 +381,7 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                         snapshotUrl: snapshotDataUrl,
                         busId: busId
                     }).catch(err => console.error('Failed to store recognition history:', err));
-                    
+
                     // TODO: Periodically aggregate recognition history to update stored embeddings
                     // This will make the system more robust over time by learning from real-world data
                 }
@@ -396,14 +396,14 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                 // INTRUDER ALERT: Add client-side cooldown to prevent spam
                 const intruderCooldown = 5 * 60 * 1000; // 5 minutes cooldown per unique face
                 const lastAlertForThisFace = lastIntruderAlertTime.current[face.uid] || 0;
-                
+
                 if (now - lastAlertForThisFace < intruderCooldown) {
                     console.log(`Skipping intruder alert for ${face.uid} - within cooldown period`);
                     return; // Skip if we already alerted for this face recently
                 }
-                
+
                 const recentAlertsRef = dbRef(db, 'intruderAlerts');
-                
+
                 // Check for recent alerts with this face UID in Firebase
                 const recentAlertsQuery = query(
                     recentAlertsRef,
@@ -411,37 +411,37 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                     equalTo(face.uid),
                     limitToLast(1)
                 );
-                
+
                 const snapshot = await get(recentAlertsQuery);
                 const nowDate = new Date();
                 const firebaseCooldownPeriod = 5 * 60 * 1000; // 5 minutes cooldown
-                
+
                 let shouldCreateAlert = true;
-                
+
                 if (snapshot.exists()) {
                     const recentAlert = Object.values(snapshot.val())[0] as any;
                     const lastAlertTime = new Date(recentAlert.timestamp);
-                    
+
                     // Check cooldown period and similarity
                     if (nowDate.getTime() - lastAlertTime.getTime() < firebaseCooldownPeriod ||
-                        (face.matchConfidence && recentAlert.matchConfidence && 
-                         Math.abs(face.matchConfidence - recentAlert.matchConfidence) < 0.1)) {
+                        (face.matchConfidence && recentAlert.matchConfidence &&
+                            Math.abs(face.matchConfidence - recentAlert.matchConfidence) < 0.1)) {
                         shouldCreateAlert = false;
                         console.log('Skipping intruder alert - duplicate found in Firebase');
                     }
                 }
-                
+
                 if (shouldCreateAlert) {
                     // Update client-side tracking
                     lastIntruderAlertTime.current[face.uid] = now;
-                    
+
                     // Clean up old alerts (older than 24 hours)
                     const oldAlertsQuery = query(
                         recentAlertsRef,
                         orderByChild('timestamp'),
                         endBefore(new Date(nowDate.getTime() - 24 * 60 * 60 * 1000).toISOString())
                     );
-                    
+
                     const oldAlerts = await get(oldAlertsQuery);
                     if (oldAlerts.exists()) {
                         const updates: { [key: string]: null } = {};
@@ -499,16 +499,16 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
         const video = videoRef.current;
         const canvas = canvasRef.current;
         const context = canvas.getContext('2d');
-        
+
         // Throttle drawing to 15 FPS for performance
         const now = Date.now();
         const timeSinceLastDraw = now - lastDrawTime.current;
-        
+
         if (timeSinceLastDraw < DRAW_INTERVAL) {
             animationFrameId.current = requestAnimationFrame(scanLoop);
             return;
         }
-        
+
         lastDrawTime.current = now;
 
         if (context) {
@@ -517,21 +517,21 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                 canvas.width = video.videoWidth;
                 canvas.height = video.videoHeight;
             }
-            
+
             // Clear canvas first
             context.clearRect(0, 0, canvas.width, canvas.height);
-            
+
             // CRITICAL: Draw the current video frame to canvas for processing
             context.drawImage(video, 0, 0, canvas.width, canvas.height);
-            
+
             // Draw face detection overlays on top
             if (detectedFaces.length > 0) {
                 // Track used label positions to avoid overlaps
-                const usedLabelAreas: Array<{x: number, y: number, width: number, height: number}> = [];
-                
+                const usedLabelAreas: Array<{ x: number, y: number, width: number, height: number }> = [];
+
                 detectedFaces.forEach(face => {
                     const { x, y, width, height } = face.boundingBox;
-                    
+
                     // Convert normalized coordinates to absolute pixels
                     const absX = x * canvas.width;
                     const absY = y * canvas.height;
@@ -549,7 +549,7 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                         color = '#00ff00'; // Bright green for recognized
                         label = face.name;
                     }
-                    
+
                     // Draw bounding box with stronger shadow for better visibility
                     context.lineWidth = 4; // Thicker lines
                     context.strokeStyle = color;
@@ -557,51 +557,51 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                     context.shadowBlur = 6;
                     context.strokeRect(absX, absY, absWidth, absHeight);
                     context.shadowBlur = 0;
-                    
+
                     // Draw label with confidence
-                    const confidenceText = face.matchConfidence ? 
-                        `${Math.round(face.matchConfidence * 100)}%` : 
+                    const confidenceText = face.matchConfidence ?
+                        `${Math.round(face.matchConfidence * 100)}%` :
                         `${Math.round(face.confidence * 100)}%`;
                     const labelWithConfidence = `${label} (${confidenceText})`;
-                    
+
                     // Measure text for better background sizing
                     context.font = 'bold 18px Arial'; // Slightly larger font
                     const textMetrics = context.measureText(labelWithConfidence);
                     const textWidth = textMetrics.width + 12;
                     const textHeight = 26;
-                    
+
                     // Find non-overlapping label position
                     let labelY = absY > 35 ? absY - 30 : absY + absHeight + 8;
                     let labelX = absX;
-                    
+
                     // Check for overlaps and adjust position
                     let attempts = 0;
                     while (attempts < 5) {
                         const overlaps = usedLabelAreas.some(area => {
-                            return !(labelX + textWidth < area.x || 
-                                   labelX > area.x + area.width ||
-                                   labelY + textHeight < area.y ||
-                                   labelY > area.y + area.height);
+                            return !(labelX + textWidth < area.x ||
+                                labelX > area.x + area.width ||
+                                labelY + textHeight < area.y ||
+                                labelY > area.y + area.height);
                         });
-                        
+
                         if (!overlaps) break;
-                        
+
                         // Try alternate positions
                         if (attempts === 0) labelY = absY + absHeight + 8; // Below
                         else if (attempts === 1) labelX = absX + absWidth - textWidth; // Right align
                         else if (attempts === 2) labelY = absY + absHeight / 2; // Middle
                         else labelX = absX + 10; // Offset right
-                        
+
                         attempts++;
                     }
-                    
+
                     // Track this label area
                     usedLabelAreas.push({ x: labelX, y: labelY, width: textWidth, height: textHeight });
-                    
+
                     // Draw text background with stronger opacity
                     context.fillStyle = 'rgba(0, 0, 0, 0.85)';
                     context.fillRect(labelX, labelY, textWidth, textHeight);
-                    
+
                     // Draw text with shadow
                     context.shadowColor = 'rgba(0, 0, 0, 0.9)';
                     context.shadowBlur = 3;
@@ -613,49 +613,49 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
 
             if (!isProcessing) {
                 setIsProcessing(true);
-                
+
                 // Create a smaller canvas for processing to reduce payload size
                 const processingCanvas = document.createElement('canvas');
                 const processingCtx = processingCanvas.getContext('2d');
-                
+
                 // OPTIMIZED: Higher resolution (640x480) for better face detection
                 // BlazeFace works best with higher resolution images
                 const maxWidth = 640;
                 const maxHeight = 480;
                 const scale = Math.min(maxWidth / canvas.width, maxHeight / canvas.height, 1);
-                
+
                 processingCanvas.width = canvas.width * scale;
                 processingCanvas.height = canvas.height * scale;
-                
+
                 if (processingCtx) {
                     // Enhance image for better face detection
                     // Draw the video frame (not the overlays) to processing canvas
                     processingCtx.drawImage(video, 0, 0, processingCanvas.width, processingCanvas.height);
-                    
+
                     // Apply slight contrast enhancement for better detection
                     const imageData = processingCtx.getImageData(0, 0, processingCanvas.width, processingCanvas.height);
                     const data = imageData.data;
                     const contrastFactor = 1.2; // 20% contrast boost
-                    
+
                     for (let i = 0; i < data.length; i += 4) {
                         data[i] = Math.min(255, ((data[i] - 128) * contrastFactor) + 128);     // R
                         data[i + 1] = Math.min(255, ((data[i + 1] - 128) * contrastFactor) + 128); // G
                         data[i + 2] = Math.min(255, ((data[i + 2] - 128) * contrastFactor) + 128); // B
                     }
-                    
+
                     processingCtx.putImageData(imageData, 0, 0);
                 }
-                
-                // OPTIMIZED: Slightly higher quality (25%) for better feature extraction
-                // Balance between file size and face recognition accuracy
-                const photoDataUri = processingCanvas.toDataURL('image/jpeg', 0.25);
+
+                // FIXED: 60% quality preserves facial features needed for embedding
+                // 25% was destroying critical detail — must balance size vs accuracy
+                const photoDataUri = processingCanvas.toDataURL('image/jpeg', 0.60);
 
                 try {
                     // Client-side face detection with sensitive thresholds
                     // returnTensors=true, iouThreshold=0.3, scoreThreshold=0.4, maxFaces=10 for multiple people
                     // Lower scoreThreshold (0.4 instead of 0.5) to catch more faces in various lighting
                     const predictions = await detectFacesClient(processingCanvas, true, 0.3, 0.4, 10);
-                    
+
                     // If no faces detected, try with even more sensitive threshold
                     if (predictions.length === 0) {
                         const retryPredictions = await detectFacesClient(processingCanvas, true, 0.3, 0.25, 10);
@@ -663,64 +663,64 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                             predictions.push(...retryPredictions);
                         }
                     }
-                    
+
                     const processedFaces: Face[] = [];
-                    
+
                     for (const prediction of predictions) {
                         // Validate prediction has required properties
                         if (!prediction.topLeft || !prediction.bottomRight) {
                             continue;
                         }
-                        
+
                         // Extract coordinates from tensors
                         // topLeft and bottomRight are Tensor objects, not arrays!
                         const topLeftData = Array.from(await prediction.topLeft.data()) as number[];
                         const bottomRightData = Array.from(await prediction.bottomRight.data()) as number[];
-                        
+
                         if (topLeftData.length < 2 || bottomRightData.length < 2) {
                             continue;
                         }
-                        
+
                         // Handle case where topLeft/bottomRight might be swapped
                         const x1 = topLeftData[0];
                         const y1 = topLeftData[1];
                         const x2 = bottomRightData[0];
                         const y2 = bottomRightData[1];
-                        
+
                         // Use Math.min/max to ensure correct bounding box regardless of order
                         const x = Math.min(x1, x2);
                         const y = Math.min(y1, y2);
                         const width = Math.abs(x2 - x1);
                         const height = Math.abs(y2 - y1);
-                        
+
                         // Extract face crop
                         const faceCrop = extractFaceCrop(processingCanvas, { x, y, width, height });
-                        
+
                         // Generate embedding
                         const faceTensor = tf.browser.fromPixels(faceCrop);
                         const embedding = generateFaceEmbeddingClient(faceTensor);
                         faceTensor.dispose();
-                        
+
                         // Embedding generated (verbose logging removed for performance)
-                        
+
                         // Match against stored embeddings
                         const match = matchFace(embedding, storedEmbeddings);
-                        
+
                         // Generate stable ID
                         const uid = generateStableFaceId(embedding);
-                        
+
                         // Determine student info
                         let studentName: string | undefined;
                         let matchConfidence = 0;
                         let isPotentialMatch = false;
                         let isWrongBus = false;
                         let correctBusName: string | undefined;
-                        
+
                         if (match) {
                             studentName = match.studentName;
                             matchConfidence = match.confidence;
                             isPotentialMatch = match.isPotentialMatch;
-                            
+
                             // Check if student is on correct bus
                             const studentInfo = allStudents.find(s => s.name === studentName);
                             if (studentInfo) {
@@ -730,7 +730,7 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                                 }
                             }
                         }
-                        
+
                         processedFaces.push({
                             boundingBox: {
                                 x: x / processingCanvas.width,
@@ -754,10 +754,10 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                     // Keep faces stable by averaging positions over time
                     const smoothedFaces: Face[] = [];
                     const currentTime = Date.now();
-                    
+
                     for (const face of processedFaces) {
                         const existingFace = stableFacesRef.current.get(face.uid);
-                        
+
                         if (existingFace) {
                             // Smooth the bounding box position (exponential moving average)
                             const alpha = 0.6; // Smoothing factor (0=no update, 1=instant update)
@@ -774,10 +774,10 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                             // New face
                             smoothedFaces.push(face);
                         }
-                        
+
                         stableFacesRef.current.set(face.uid, face);
                     }
-                    
+
                     // Clean up old faces (not seen for 5 seconds)
                     for (const [uid, face] of stableFacesRef.current.entries()) {
                         const faceStillPresent = processedFaces.some(f => f.uid === uid);
@@ -806,13 +806,13 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                         title: "Face Detection Error",
                         description: "Could not process camera feed for face detection.",
                     }, 10000); // Only show once per 10 seconds
-                    
+
                     // On error, wait longer before trying again
                     setTimeout(() => setIsProcessing(false), 5000);
                 }
             }
         }
-        
+
         animationFrameId.current = requestAnimationFrame(scanLoop);
     }, [isScanning, detectedFaces, isProcessing, handleRecognitionEvent, registeredFaces, allStudents, busId, scanningEnabled, throttledToast]);
 
@@ -827,7 +827,7 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
             }
         }
         return () => {
-            if(animationFrameId.current) cancelAnimationFrame(animationFrameId.current);
+            if (animationFrameId.current) cancelAnimationFrame(animationFrameId.current);
         }
     }, [scanningEnabled, cameraInitialized, hasCameraPermission, scanLoop]);
 
@@ -885,7 +885,7 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                             </Badge>
                         )}
                         {embeddingsLoaded && (
-                            <Badge 
+                            <Badge
                                 variant={storedEmbeddings.length > 0 ? "default" : "destructive"}
                                 className={storedEmbeddings.length > 0 ? "bg-green-600" : ""}
                             >
@@ -918,7 +918,7 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                             </Button>
                         </div>
                     )}
-                    
+
                     {/* Read-only mode overlay */}
                     {!isPrimarySession && (
                         <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 rounded-md">
@@ -933,7 +933,7 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                     {/* Scanning control overlay */}
                     {readyToScan && hasCameraPermission && !isProcessing && (
                         <div className="absolute top-2 right-2 z-20">
-                            <Button 
+                            <Button
                                 onClick={() => setScanningEnabled(!scanningEnabled)}
                                 variant={scanningEnabled ? "destructive" : "default"}
                                 size="sm"
@@ -961,9 +961,8 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                     {/* Scanning indicator */}
                     {isScanning && (
                         <div className="absolute top-2 left-2 z-20">
-                            <div className={`flex items-center gap-2 px-3 py-1 rounded-md text-sm ${
-                                detectedFaces.length > 0 ? 'bg-green-500/80' : 'bg-yellow-500/80'
-                            } text-white`}>
+                            <div className={`flex items-center gap-2 px-3 py-1 rounded-md text-sm ${detectedFaces.length > 0 ? 'bg-green-500/80' : 'bg-yellow-500/80'
+                                } text-white`}>
                                 <div className="w-2 h-2 bg-white rounded-full animate-pulse"></div>
                                 {detectedFaces.length > 0 ? 'Face Detected' : 'Looking for faces...'}
                             </div>
@@ -980,8 +979,8 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                                     Please enable camera permissions to use facial recognition.
                                 </AlertDescription>
                             </Alert>
-                            <Button 
-                                onClick={startCamera} 
+                            <Button
+                                onClick={startCamera}
                                 className="mt-4"
                                 variant="outline"
                             >

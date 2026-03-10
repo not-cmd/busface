@@ -15,6 +15,7 @@ import { FaceApprovalCard } from '@/components/dashboard/face-approval-card';
 import { Breadcrumbs } from '@/components/breadcrumbs';
 import BusProximityAlerts from '@/components/dashboard/bus-proximity-alerts';
 import BusSimulatorCard from '@/components/dashboard/bus-simulator-card';
+import { SustainabilityDashboard } from '@/components/dashboard/sustainability-dashboard';
 
 export default function Dashboard() {
   return (
@@ -52,7 +53,7 @@ export default function Dashboard() {
           >
             Attendance
           </Link>
-           <Link
+          <Link
             href="/dashboard/bus-staff"
             className="text-muted-foreground transition-colors hover:text-foreground"
           >
@@ -84,7 +85,7 @@ export default function Dashboard() {
           </SheetTrigger>
           <SheetContent side="left">
             <SheetHeader>
-                <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
+              <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
             </SheetHeader>
             <nav className="grid gap-6 text-lg font-medium">
               <Link
@@ -115,7 +116,7 @@ export default function Dashboard() {
               >
                 Attendance
               </Link>
-                <Link
+              <Link
                 href="/dashboard/bus-staff"
                 className="text-muted-foreground hover:text-foreground"
               >
@@ -146,23 +147,40 @@ export default function Dashboard() {
       <main className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
         <Breadcrumbs />
         <div className="grid gap-4 md:gap-8 lg:grid-cols-3">
-            <div className="lg:col-span-3">
-                <OverviewStats />
+          <div className="lg:col-span-3 hover:-translate-y-1 hover:shadow-lg transition-all duration-300">
+            <OverviewStats />
+          </div>
+          <div className="lg:col-span-2 grid auto-rows-max items-start gap-4 md:gap-8">
+            <div className="hover:-translate-y-1 hover:shadow-lg transition-all duration-300">
+              <LiveMapCard />
             </div>
-            <div className="lg:col-span-3">
-                <BusSimulatorCard />
+            <div className="hover:-translate-y-1 hover:shadow-lg transition-all duration-300">
+              <SustainabilityDashboard />
             </div>
-            <div className="lg:col-span-2 grid auto-rows-max items-start gap-4 md:gap-8">
-               <LiveMapCard />
-               <BusProximityAlerts />
-               <FaceApprovalCard />
-               <AttendanceSummaryCard />
+            <div className="hover:-translate-y-1 hover:shadow-lg transition-all duration-300">
+              <BusProximityAlerts />
             </div>
-             <div className="grid auto-rows-max items-start gap-4 md:gap-8">
-                <EmergencyCard />
-                <AlertsCard />
-                <IntruderAlertsCard />
+            <div className="hover:-translate-y-1 hover:shadow-lg transition-all duration-300">
+              <FaceApprovalCard />
             </div>
+            <div className="hover:-translate-y-1 hover:shadow-lg transition-all duration-300">
+              <AttendanceSummaryCard />
+            </div>
+          </div>
+          <div className="grid auto-rows-max items-start gap-4 md:gap-8">
+            <div className="hover:-translate-y-1 hover:shadow-lg transition-all duration-300">
+              <EmergencyCard />
+            </div>
+            <div className="hover:-translate-y-1 hover:shadow-lg transition-all duration-300">
+              <AlertsCard />
+            </div>
+            <div className="hover:-translate-y-1 hover:shadow-lg transition-all duration-300">
+              <IntruderAlertsCard />
+            </div>
+          </div>
+          <div className="lg:col-span-3 opacity-60 hover:opacity-100 transition-opacity mt-8">
+            <BusSimulatorCard />
+          </div>
         </div>
       </main>
     </div>

@@ -13,15 +13,15 @@ let blazefaceModel: any = null;
  */
 export async function loadFaceDetectionModel() {
   if (blazefaceModel) return blazefaceModel;
-  
+
   try {
     // Ensure TensorFlow.js is ready
     await tf.ready();
-    
+
     // Dynamically import BlazeFace to avoid SSR issues
     const blazeface = await import('@tensorflow-models/blazeface');
     blazefaceModel = await blazeface.load();
-    
+
     console.log('BlazeFace model loaded successfully (client-side)');
     return blazefaceModel;
   } catch (error) {
@@ -45,25 +45,25 @@ export async function detectFacesClient(
 ): Promise<any[]> {
   try {
     const model = await loadFaceDetectionModel();
-    
+
     // Convert to tensor
     const tensor = tf.browser.fromPixels(imageElement);
-    
+
     // Detect faces - BlazeFace returns all detected faces
     // returnTensors=true provides better detection with landmarks
     const predictions = await model.estimateFaces(
-      tensor, 
+      tensor,
       returnTensors
     );
-    
+
     // BlazeFace doesn't use the iou/score thresholds in estimateFaces
     // It has its own internal filtering, so we just limit to maxFaces
     // The scoreThreshold parameter is kept for API compatibility but not used here
     const limitedPredictions = predictions.slice(0, maxFaces);
-    
+
     // Clean up
     tensor.dispose();
-    
+
     return limitedPredictions;
   } catch (error) {
     console.error('Error detecting faces (client):', error);
@@ -79,22 +79,22 @@ export function generateFaceEmbeddingClient(faceTensor: tf.Tensor3D): Float32Arr
   return tf.tidy(() => {
     // MATCH SERVER: Resize to 256x256 first
     const resized = tf.image.resizeBilinear(faceTensor, [256, 256]);
-    
+
     // Convert to grayscale and normalize
     const grayscale = tf.image.rgbToGrayscale(resized);
     const normalizedGray = tf.div(grayscale, 255.0);
-    
+
     // MATCH SERVER: Enhance contrast
     const enhanced = tf.clipByValue(
       tf.mul(normalizedGray, 1.15), // 15% contrast boost
       0,
       1
     );
-    
+
     // MATCH SERVER: Scale back to 0-255 and tile to 3 channels
     const enhancedScaled = tf.mul(enhanced, 255);
     const grayscale3Channel = tf.tile(enhancedScaled, [1, 1, 3]) as tf.Tensor3D;
-    
+
     // Generate multiple scales for better features - MATCH SERVER-SIDE EXACTLY
     const scales = [1.0, 0.85, 0.7, 0.5];
     const featureMaps = scales.map(scale => {
@@ -102,19 +102,19 @@ export function generateFaceEmbeddingClient(faceTensor: tf.Tensor3D): Float32Arr
         grayscale3Channel,
         [Math.round(224 * scale), Math.round(224 * scale)]
       );
-      
+
       // Extract features using moments and histogram - MATCH SERVER
       const moments = tf.moments(scaled, [0, 1]);
       const mean = moments.mean;
       const variance = moments.variance;
-      
+
       // Create histogram-like features - MATCH SERVER
       const bins = 32;
       const minVal = tf.min(scaled);
       const maxVal = tf.max(scaled);
       const range = maxVal.sub(minVal);
       const step = range.div(tf.scalar(bins));
-      
+
       // Generate histogram features using tf.stack
       const histogramBins = [];
       for (let i = 0; i < bins; i++) {
@@ -128,17 +128,17 @@ export function generateFaceEmbeddingClient(faceTensor: tf.Tensor3D): Float32Arr
         histogramBins.push(count);
       }
       const histogram = tf.stack(histogramBins);
-      
+
       return tf.concat([mean, variance, histogram]);
     });
-    
+
     // Combine all features
     const combined = tf.concat(featureMaps);
-    
+
     // Ensure exactly 512 dimensions - MATCH SERVER-SIDE LOGIC
     const targetSize = 512;
     let finalFeatures: tf.Tensor1D;
-    
+
     if (combined.shape[0] > targetSize) {
       // If we have more features, truncate to 512
       finalFeatures = combined.slice([0], [targetSize]) as tf.Tensor1D;
@@ -147,7 +147,7 @@ export function generateFaceEmbeddingClient(faceTensor: tf.Tensor3D): Float32Arr
       // This prevents having large blocks of zeros
       const repetitions = Math.floor(targetSize / combined.shape[0]);
       const remainder = targetSize % combined.shape[0];
-      
+
       const repeated = [];
       for (let i = 0; i < repetitions; i++) {
         repeated.push(combined);
@@ -155,26 +155,26 @@ export function generateFaceEmbeddingClient(faceTensor: tf.Tensor3D): Float32Arr
       if (remainder > 0) {
         repeated.push(combined.slice([0], [remainder]));
       }
-      
+
       finalFeatures = tf.concat(repeated) as tf.Tensor1D;
     } else {
       finalFeatures = combined as tf.Tensor1D;
     }
-    
+
     // Normalize features AFTER ensuring correct size
     const featuresMean = tf.mean(finalFeatures);
     const featureVariance = tf.moments(finalFeatures).variance;
     const featuresStd = tf.sqrt(tf.add(featureVariance, 1e-8));
-    
+
     const normalizedFeatures = tf.div(
-      tf.sub(finalFeatures, featuresMean), 
+      tf.sub(finalFeatures, featuresMean),
       featuresStd
     ) as tf.Tensor1D;
-    
+
     const result = normalizedFeatures.dataSync() as Float32Array;
-    
+
     // Embedding normalized (logging disabled for performance)
-    
+
     return result;
   });
 }
@@ -187,20 +187,20 @@ export function calculateSimilarity(embedding1: Float32Array, embedding2: Float3
     console.error('Embeddings must have the same length');
     return 0;
   }
-  
+
   let dotProduct = 0;
   let norm1 = 0;
   let norm2 = 0;
-  
+
   for (let i = 0; i < embedding1.length; i++) {
     dotProduct += embedding1[i] * embedding2[i];
     norm1 += embedding1[i] * embedding1[i];
     norm2 += embedding2[i] * embedding2[i];
   }
-  
+
   const magnitude = Math.sqrt(norm1) * Math.sqrt(norm2);
   if (magnitude === 0) return 0;
-  
+
   return dotProduct / magnitude;
 }
 
@@ -212,34 +212,35 @@ export function extractFaceCrop(
   boundingBox: { x: number; y: number; width: number; height: number }
 ): HTMLCanvasElement {
   const faceCanvas = document.createElement('canvas');
-  
+
   // CRITICAL: Set canvas dimensions BEFORE getting context
-  faceCanvas.width = 160;
-  faceCanvas.height = 160;
-  
+  // MUST match server-side createFaceCrop size (224x224) for embedding compatibility
+  faceCanvas.width = 224;
+  faceCanvas.height = 224;
+
   const ctx = faceCanvas.getContext('2d', { willReadFrequently: true });
-  
+
   if (!ctx) throw new Error('Failed to get canvas context');
-  
+
   // Validate bounding box
-  if (!boundingBox || 
-      typeof boundingBox.x !== 'number' || 
-      typeof boundingBox.y !== 'number' || 
-      typeof boundingBox.width !== 'number' || 
-      typeof boundingBox.height !== 'number' ||
-      !isFinite(boundingBox.x) || 
-      !isFinite(boundingBox.y) || 
-      !isFinite(boundingBox.width) || 
-      !isFinite(boundingBox.height) ||
-      boundingBox.width <= 0 || 
-      boundingBox.height <= 0) {
+  if (!boundingBox ||
+    typeof boundingBox.x !== 'number' ||
+    typeof boundingBox.y !== 'number' ||
+    typeof boundingBox.width !== 'number' ||
+    typeof boundingBox.height !== 'number' ||
+    !isFinite(boundingBox.x) ||
+    !isFinite(boundingBox.y) ||
+    !isFinite(boundingBox.width) ||
+    !isFinite(boundingBox.height) ||
+    boundingBox.width <= 0 ||
+    boundingBox.height <= 0) {
     console.error('❌ Invalid bounding box:', boundingBox);
     // Return a blank canvas
     ctx.fillStyle = 'black';
-    ctx.fillRect(0, 0, 160, 160);
+    ctx.fillRect(0, 0, 224, 224);
     return faceCanvas;
   }
-  
+
   // Add padding around face
   const padding = 0.2;
   const paddedX = Math.max(0, boundingBox.x - boundingBox.width * padding);
@@ -252,23 +253,23 @@ export function extractFaceCrop(
     canvas.height - paddedY,
     boundingBox.height * (1 + 2 * padding)
   );
-  
+
   // Ensure all values are valid finite numbers
   if (!isFinite(paddedX) || !isFinite(paddedY) || !isFinite(paddedWidth) || !isFinite(paddedHeight) ||
-      paddedWidth <= 0 || paddedHeight <= 0) {
+    paddedWidth <= 0 || paddedHeight <= 0) {
     console.error('❌ Invalid padded region:', { paddedX, paddedY, paddedWidth, paddedHeight });
     ctx.fillStyle = 'black';
-    ctx.fillRect(0, 0, 160, 160);
+    ctx.fillRect(0, 0, 224, 224);
     return faceCanvas;
   }
-  
+
   // Draw with explicit integer coordinates, ensuring they're within bounds
   try {
     const srcX = Math.max(0, Math.min(canvas.width - 1, Math.floor(paddedX)));
     const srcY = Math.max(0, Math.min(canvas.height - 1, Math.floor(paddedY)));
     const srcW = Math.max(1, Math.min(canvas.width - srcX, Math.floor(paddedWidth)));
     const srcH = Math.max(1, Math.min(canvas.height - srcY, Math.floor(paddedHeight)));
-    
+
     ctx.drawImage(
       canvas,
       srcX,
@@ -277,10 +278,10 @@ export function extractFaceCrop(
       srcH,
       0,
       0,
-      160,
-      160
+      224,
+      224
     );
-    
+
     // Verify the draw worked
     const verifyData = ctx.getImageData(0, 0, 10, 10);
     const verifyAvg = Array.from(verifyData.data).reduce((a, b) => a + b, 0) / verifyData.data.length;
@@ -288,7 +289,7 @@ export function extractFaceCrop(
   } catch (e) {
     console.error('❌ Failed to draw image to face canvas:', e);
   }
-  
+
   return faceCanvas;
 }
 
@@ -321,48 +322,48 @@ export function matchFace(
   if (storedEmbeddings.length === 0) {
     return null;
   }
-  
-  // STRICT THRESHOLDS: Prevent misclassification and false positives
-  // Higher thresholds ensure accurate identification, especially critical for student safety
-  const HIGH_CONFIDENCE = 0.85;   // Strong match - very confident, definite identification
-  const MEDIUM_CONFIDENCE = 0.78; // Decent match - potential, requires verification
-  const MIN_THRESHOLD = 0.70;     // Minimum to consider a match - very strict
-  
+
+  // TUNED THRESHOLDS: Calibrated for histogram-based pseudo-embeddings
+  // These are lower than deep-learning embeddings because histogram features are noisier
+  const HIGH_CONFIDENCE = 0.65;   // Strong match - confident identification
+  const MEDIUM_CONFIDENCE = 0.55; // Decent match - potential, requires verification
+  const MIN_THRESHOLD = 0.45;     // Minimum to consider a match
+
   let bestMatch: FaceMatch | null = null;
   let bestSimilarity = 0;
   let secondBestSimilarity = 0;
   let secondBestMatch: FaceMatch | null = null;
-  
+
   const studentMatches: Map<string, { bestSimilarity: number; angleSimilarities: number[] }> = new Map();
-  
+
   for (const stored of storedEmbeddings) {
     // Try all angles if multi-angle embeddings are available
     if (stored.allEmbeddings && stored.allEmbeddings.length > 1) {
       // Multi-angle matching: collect similarities from all angles
       const angleSimilarities: number[] = [];
-      
+
       for (const angleEmb of stored.allEmbeddings) {
         const storedArray = new Float32Array(angleEmb.embedding);
-        
+
         if (storedArray.length !== faceEmbedding.length) {
           continue;
         }
-        
+
         const similarity = calculateSimilarity(faceEmbedding, storedArray);
         angleSimilarities.push(similarity);
       }
-      
+
       if (angleSimilarities.length > 0) {
         const maxSimilarity = Math.max(...angleSimilarities);
         const aboveThreshold = angleSimilarities.filter(s => s >= MIN_THRESHOLD).length;
-        
-        // STRICT: For multi-angle, require at least 2 angles above threshold
-        if (maxSimilarity >= MIN_THRESHOLD && aboveThreshold >= 2) {
+
+        // Relaxed: require at least 1 angle above threshold (best angle is enough)
+        if (maxSimilarity >= MIN_THRESHOLD && aboveThreshold >= 1) {
           studentMatches.set(stored.studentId, {
             bestSimilarity: maxSimilarity,
             angleSimilarities
           });
-          
+
           if (maxSimilarity > bestSimilarity) {
             secondBestSimilarity = bestSimilarity;
             secondBestMatch = bestMatch;
@@ -389,20 +390,20 @@ export function matchFace(
     } else {
       // Single embedding (old format or only one angle captured)
       const storedArray = new Float32Array(stored.embedding);
-      
+
       // Validate stored embedding
       if (storedArray.length !== faceEmbedding.length) {
         continue;
       }
-      
+
       const similarity = calculateSimilarity(faceEmbedding, storedArray);
-      
+
       if (similarity >= MIN_THRESHOLD) {
         studentMatches.set(stored.studentId, {
           bestSimilarity: similarity,
           angleSimilarities: [similarity]
         });
-        
+
         if (similarity > bestSimilarity) {
           secondBestSimilarity = bestSimilarity;
           secondBestMatch = bestMatch;
@@ -427,20 +428,19 @@ export function matchFace(
       }
     }
   }
-  
+
   // Validate best match with additional checks
   if (bestMatch && bestSimilarity >= MIN_THRESHOLD) {
     // Check confidence gap between best and second-best match
     const confidenceGap = bestSimilarity - secondBestSimilarity;
-    
-    // STRICT: Require significant gap (at least 0.12) between top two matches
-    // This prevents ambiguous situations where two students score similarly
-    if (secondBestMatch && confidenceGap < 0.12 && bestSimilarity < 0.90) {
+
+    // Require a gap (at least 0.08) between top two matches to avoid ambiguity
+    if (secondBestMatch && confidenceGap < 0.08 && bestSimilarity < 0.80) {
       // Too close to call - reject to prevent misidentification
       console.log(`⚠️ Ambiguous match: ${bestMatch.studentName} (${(bestSimilarity * 100).toFixed(1)}%) vs ${secondBestMatch.studentName} (${(secondBestSimilarity * 100).toFixed(1)}%) - gap too small`);
       return null;
     }
-    
+
     // Additional validation: For medium confidence, be extra cautious
     if (bestMatch.confidence < HIGH_CONFIDENCE) {
       // Check if this is a multi-angle match with good coverage
@@ -448,7 +448,7 @@ export function matchFace(
       if (studentData && studentData.angleSimilarities.length > 1) {
         // Calculate average similarity across angles
         const avgSimilarity = studentData.angleSimilarities.reduce((a, b) => a + b, 0) / studentData.angleSimilarities.length;
-        
+
         // Require average similarity to be at least 75% of best similarity
         if (avgSimilarity < bestSimilarity * 0.75) {
           console.log(`⚠️ Inconsistent multi-angle match for ${bestMatch.studentName}: best=${(bestSimilarity * 100).toFixed(1)}%, avg=${(avgSimilarity * 100).toFixed(1)}%`);
@@ -456,11 +456,11 @@ export function matchFace(
         }
       }
     }
-    
+
     // All validations passed
     return bestMatch;
   }
-  
+
   return null;
 }
 
@@ -472,6 +472,6 @@ export function generateStableFaceId(embedding: Float32Array): string {
   const sample = Array.from(embedding.slice(0, 8))
     .map(v => Math.round(v * 1000))
     .join('-');
-  
+
   return `face-${sample}`;
 }
