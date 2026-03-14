@@ -28,6 +28,7 @@ import { FaceRegistration } from '@/components/dashboard/face-registration';
 import { LoadingScreen } from '@/components/ui/loading-screen';
 import ParentAlertsPanel from '@/components/dashboard/parent-alerts-panel';
 import BusProximityAlerts from '@/components/dashboard/bus-proximity-alerts';
+import { LiveCCTV } from '@/components/dashboard/live-cctv';
 import { Badge } from '@/components/ui/badge';
 
 
@@ -459,6 +460,7 @@ export default function ParentDashboard() {
               distanceToPickup={distanceToPickup}
             />
             <BusInfoCard bus={bus} />
+            <LiveCCTV busId={student.busId} ipCamUrl="http://192.168.1.25" />
           </div>
         </div>
 
