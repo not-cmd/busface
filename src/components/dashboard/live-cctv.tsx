@@ -1,12 +1,11 @@
 'use client';
 
+import { useState, useRef, useEffect } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Video, AlertTriangle, WifiOff } from 'lucide-react';
+import { Video, AlertTriangle, WifiOff, Wifi } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { useCameraStream } from '@/hooks/use-camera-stream';
-import { useToast } from '@/hooks/use-toast';
 
 interface LiveCCTVProps {
     busId: string;
@@ -14,34 +13,44 @@ interface LiveCCTVProps {
 }
 
 export function LiveCCTV({ busId, ipCamUrl }: LiveCCTVProps) {
-    const { toast } = useToast();
-    const defaultIpCamUrl = ipCamUrl || `https://bus-${busId}-camera.local:8080/video`;
+    const [isConnected, setIsConnected] = useState(false);
+    const [isConnecting, setIsConnecting] = useState(true);
+    const [error, setError] = useState<Error | null>(null);
+    const imgRef = useRef<HTMLImageElement | null>(null);
 
-    const { videoRef, state, retry } = useCameraStream({
-        ipCamUrl: defaultIpCamUrl,
-        maxRetries: 3,
-        retryDelay: 5000,
-        onConnect: () => {
-            toast({
-                title: 'Camera Connected',
-                description: 'Live video feed is now streaming.'
-            });
-        },
-        onDisconnect: () => {
-            toast({
-                variant: 'destructive',
-                title: 'Camera Disconnected',
-                description: 'Attempting to reconnect...'
-            });
-        },
-        onError: (error) => {
-            toast({
-                variant: 'destructive',
-                title: 'Camera Error',
-                description: error.message
-            });
+    const streamUrl = ipCamUrl || `http://192.168.1.25:81/stream`;
+
+    const connect = () => {
+        setIsConnecting(true);
+        setError(null);
+        setIsConnected(false);
+
+        // For MJPEG streams, simply setting the img src triggers the connection.
+        // The onLoad / onError events tell us whether it worked.
+        if (imgRef.current) {
+            // Bust cache with a timestamp to force reconnect
+            imgRef.current.src = `${streamUrl}${streamUrl.includes('?') ? '&' : '?'}t=${Date.now()}`;
         }
-    });
+    };
+
+    const handleLoad = () => {
+        setIsConnected(true);
+        setIsConnecting(false);
+        setError(null);
+    };
+
+    const handleError = () => {
+        setIsConnected(false);
+        setIsConnecting(false);
+        setError(new Error('Failed to connect to CCTV stream. Check camera connection and ensure you are on the same network.'));
+    };
+
+    // Auto-connect on mount
+    useEffect(() => {
+        // Small delay to let the img ref attach
+        const timer = setTimeout(connect, 500);
+        return () => clearTimeout(timer);
+    }, [streamUrl]);
 
     return (
         <Card className="lg:col-span-2">
@@ -52,44 +61,63 @@ export function LiveCCTV({ busId, ipCamUrl }: LiveCCTVProps) {
                         <CardTitle>Live CCTV Feed</CardTitle>
                     </div>
                     <div className="flex items-center gap-2">
-                        <Badge variant={state.isConnected ? "default" : "destructive"}>
-                            {state.isConnecting ? "Connecting..." : state.isConnected ? "Connected" : "Disconnected"}
-                        </Badge>
-                        <Badge variant="secondary">
-                            {state.isConnected ? "Streaming" : "Offline"}
-                        </Badge>
+                        {isConnected ? (
+                            <>
+                                <Wifi className="h-4 w-4 text-green-600" />
+                                <Badge variant="default" className="bg-green-600">
+                                    LIVE
+                                </Badge>
+                            </>
+                        ) : (
+                            <>
+                                <WifiOff className="h-4 w-4 text-muted-foreground" />
+                                <Badge variant={isConnecting ? 'secondary' : 'destructive'}>
+                                    {isConnecting ? 'Connecting...' : 'Disconnected'}
+                                </Badge>
+                            </>
+                        )}
                     </div>
                 </div>
                 <CardDescription>Real-time video surveillance feed from Bus {busId}</CardDescription>
             </CardHeader>
             <CardContent>
                 <div className="relative group">
-                    <video
-                        ref={videoRef}
-                        className="w-full aspect-video rounded-md bg-black"
-                        autoPlay
-                        muted
-                        playsInline
+                    {/* MJPEG stream rendered as an <img> — the browser natively handles the 
+                        multipart/x-mixed-replace content type and keeps redrawing frames */}
+                    <img
+                        ref={imgRef}
+                        className={`w-full aspect-video rounded-md bg-black object-cover ${!isConnected ? 'hidden' : ''}`}
+                        alt="Live CCTV Feed"
+                        onLoad={handleLoad}
+                        onError={handleError}
                     />
-                    
-                    {state.error && (
-                        <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 rounded-md">
+
+                    {/* LIVE indicator overlay */}
+                    {isConnected && (
+                        <div className="absolute top-2 left-2 flex items-center gap-2 bg-red-600/90 text-white px-3 py-1 rounded-md text-sm font-semibold">
+                            <div className="w-2 h-2 bg-white rounded-full animate-pulse"></div>
+                            LIVE
+                        </div>
+                    )}
+
+                    {error && (
+                        <div className="aspect-video rounded-md bg-black flex flex-col items-center justify-center">
                             <WifiOff className="h-12 w-12 text-red-500 mb-4" />
                             <Alert variant="destructive" className="max-w-sm">
                                 <AlertTriangle className="h-4 w-4" />
                                 <AlertTitle>Connection Error</AlertTitle>
                                 <AlertDescription>
-                                    {state.error.message}. Please check your camera connection and network settings.
+                                    {error.message}
                                 </AlertDescription>
                             </Alert>
-                            <Button onClick={retry} className="mt-4">
+                            <Button onClick={connect} className="mt-4">
                                 Try Again
                             </Button>
                         </div>
                     )}
 
-                    {state.isConnecting && !state.error && (
-                        <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 rounded-md">
+                    {isConnecting && !error && !isConnected && (
+                        <div className="aspect-video rounded-md bg-black flex flex-col items-center justify-center">
                             <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-primary"></div>
                             <p className="text-sm text-muted-foreground mt-4">Connecting to camera...</p>
                         </div>

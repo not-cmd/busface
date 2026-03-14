@@ -460,7 +460,7 @@ export default function ParentDashboard() {
               distanceToPickup={distanceToPickup}
             />
             <BusInfoCard bus={bus} />
-            <LiveCCTV busId={student.busId} ipCamUrl="http://192.168.1.25" />
+            <LiveCCTV busId={student.busId} ipCamUrl="http://192.168.1.25:81/stream" />
           </div>
         </div>
 
