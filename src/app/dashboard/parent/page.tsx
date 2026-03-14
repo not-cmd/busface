@@ -13,7 +13,7 @@ import Link from 'next/link';
 import type { StudentJson as Student, StudentStatus, Bus as BusType } from '@/lib/data';
 import studentJson from '@/lib/students.json';
 import Image from 'next/image';
-import { LiveMapCard } from '@/app/dashboard/live-map-card';
+import { ParentTrackingCard } from '@/components/dashboard/parent-tracking-card';
 import { BusInfoCard } from '@/components/dashboard/bus-info-card';
 import { ChatbotCard } from '@/components/dashboard/chatbot-card';
 import { ParentAttendanceCard } from '@/components/dashboard/parent-attendance-card';
@@ -450,7 +450,14 @@ export default function ParentDashboard() {
           </div>
 
           <div className="lg:col-span-2 flex flex-col gap-8">
-            <LiveMapCard busId={student.busId} />
+            <ParentTrackingCard
+              student={student}
+              bus={bus}
+              tripActive={tripActive}
+              etaToPickup={etaToPickup}
+              etaToSchool={etaToSchool}
+              distanceToPickup={distanceToPickup}
+            />
             <BusInfoCard bus={bus} />
           </div>
         </div>

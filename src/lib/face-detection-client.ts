@@ -209,7 +209,8 @@ export function calculateSimilarity(embedding1: Float32Array, embedding2: Float3
  */
 export function extractFaceCrop(
   canvas: HTMLCanvasElement,
-  boundingBox: { x: number; y: number; width: number; height: number }
+  boundingBox: { x: number; y: number; width: number; height: number },
+  isMirrored: boolean = false
 ): HTMLCanvasElement {
   const faceCanvas = document.createElement('canvas');
 
@@ -286,6 +287,43 @@ export function extractFaceCrop(
     const verifyData = ctx.getImageData(0, 0, 10, 10);
     const verifyAvg = Array.from(verifyData.data).reduce((a, b) => a + b, 0) / verifyData.data.length;
     console.log('✅ Face crop result pixel average:', verifyAvg.toFixed(2));
+
+    // Un-mirror if the source was from a front camera
+    if (isMirrored) {
+      const tempCanvas = document.createElement('canvas');
+      tempCanvas.width = 224;
+      tempCanvas.height = 224;
+      const tempCtx = tempCanvas.getContext('2d');
+      if (tempCtx) {
+        tempCtx.translate(224, 0);
+        tempCtx.scale(-1, 1);
+        tempCtx.drawImage(faceCanvas, 0, 0);
+        ctx.clearRect(0, 0, 224, 224);
+        ctx.drawImage(tempCanvas, 0, 0);
+      }
+    }
+
+    // Apply center-weighted Gaussian mask to isolate face from adjacent people
+    const imgData = ctx.getImageData(0, 0, 224, 224);
+    const pixels = imgData.data;
+    const cx = 112, cy = 112;
+    const sigma = 80; // ~70% of half-width
+    const sigmaSq2 = 2 * sigma * sigma;
+
+    for (let py = 0; py < 224; py++) {
+      for (let px = 0; px < 224; px++) {
+        const dx = px - cx;
+        const dy = py - cy;
+        const weight = Math.exp(-(dx * dx + dy * dy) / sigmaSq2);
+        // Blend toward gray (128) for peripheral pixels
+        const blendFactor = 0.3 + 0.7 * weight; // Min 30% original at edges
+        const idx = (py * 224 + px) * 4;
+        pixels[idx] = Math.round(pixels[idx] * blendFactor + 128 * (1 - blendFactor));
+        pixels[idx + 1] = Math.round(pixels[idx + 1] * blendFactor + 128 * (1 - blendFactor));
+        pixels[idx + 2] = Math.round(pixels[idx + 2] * blendFactor + 128 * (1 - blendFactor));
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
   } catch (e) {
     console.error('❌ Failed to draw image to face canvas:', e);
   }
@@ -323,11 +361,10 @@ export function matchFace(
     return null;
   }
 
-  // TUNED THRESHOLDS: Calibrated for histogram-based pseudo-embeddings
-  // These are lower than deep-learning embeddings because histogram features are noisier
-  const HIGH_CONFIDENCE = 0.65;   // Strong match - confident identification
-  const MEDIUM_CONFIDENCE = 0.55; // Decent match - potential, requires verification
-  const MIN_THRESHOLD = 0.45;     // Minimum to consider a match
+  // TUNED THRESHOLDS: Raised to reduce false positives with histogram-based embeddings
+  const HIGH_CONFIDENCE = 0.70;   // Strong match - confident identification
+  const MEDIUM_CONFIDENCE = 0.60; // Decent match - potential, requires verification  
+  const MIN_THRESHOLD = 0.50;     // Minimum to consider a match
 
   let bestMatch: FaceMatch | null = null;
   let bestSimilarity = 0;
@@ -434,10 +471,10 @@ export function matchFace(
     // Check confidence gap between best and second-best match
     const confidenceGap = bestSimilarity - secondBestSimilarity;
 
-    // Require a gap (at least 0.08) between top two matches to avoid ambiguity
-    if (secondBestMatch && confidenceGap < 0.08 && bestSimilarity < 0.80) {
+    // Require a gap (at least 0.12) between top two matches to avoid ambiguity
+    if (secondBestMatch && confidenceGap < 0.12 && bestSimilarity < 0.85) {
       // Too close to call - reject to prevent misidentification
-      console.log(`⚠️ Ambiguous match: ${bestMatch.studentName} (${(bestSimilarity * 100).toFixed(1)}%) vs ${secondBestMatch.studentName} (${(secondBestSimilarity * 100).toFixed(1)}%) - gap too small`);
+      console.log(`⚠️ Ambiguous match: ${bestMatch.studentName} (${(bestSimilarity * 100).toFixed(1)}%) vs ${secondBestMatch.studentName} (${(secondBestSimilarity * 100).toFixed(1)}%) - gap too small (${(confidenceGap * 100).toFixed(1)}%)`);
       return null;
     }
 

@@ -33,7 +33,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { Edit, MapPin } from 'lucide-react';
+import { Edit, MapPin, AlertTriangle } from 'lucide-react';
 import busData from '@/lib/buses.json';
 import type { StudentJson as StudentType } from '@/lib/data';
 import { Checkbox } from '../ui/checkbox';
@@ -41,12 +41,17 @@ import { Textarea } from '../ui/textarea';
 import { ScrollArea } from '../ui/scroll-area';
 import { AddressAutocomplete } from './address-autocomplete';
 import { LocationMapPreview } from './location-map-preview';
+import { db } from '@/lib/firebase';
+import { ref, update } from 'firebase/database';
+import { isLocationServiceable, isValidIndianPincode } from '@/lib/address-utils';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 
 const studentSchema = z.object({
   studentId: z.string().min(1, 'Student ID is required'),
   name: z.string().min(2, 'Name must be at least 2 characters'),
   grade: z.string().min(1, 'Grade is required'),
   school: z.string().min(1, 'School is required'),
+  pincode: z.string().optional(),
   address: z.string().min(1, 'Address is required'),
   homeLocation: z.object({
     lat: z.number(),
@@ -70,6 +75,7 @@ interface EditStudentFormProps {
 export function EditStudentForm({ student, children }: EditStudentFormProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [selectedLocation, setSelectedLocation] = useState<{ lat: number; lng: number; address: string } | null>(null);
+  const [serviceabilityError, setServiceabilityError] = useState<string | null>(null);
   const { toast } = useToast();
 
   // Initialize location from student data
@@ -88,52 +94,98 @@ export function EditStudentForm({ student, children }: EditStudentFormProps) {
     setSelectedLocation(location);
     form.setValue('homeLocation', { lat: location.lat, lng: location.lng });
     form.setValue('address', location.address);
+
+    // Check serviceability
+    const busId = form.getValues('busId');
+    if (busId) {
+      const result = isLocationServiceable(busId, location.lat, location.lng);
+      if (!result.serviceable) {
+        setServiceabilityError(
+          `This location is ${result.distanceKm} km from the bus route center (max ${result.maxRadiusKm} km). The selected area is not serviceable by this bus.`
+        );
+      } else {
+        setServiceabilityError(null);
+      }
+    }
   };
 
   const form = useForm<StudentFormValues>({
     resolver: zodResolver(studentSchema),
     defaultValues: {
       ...student,
-      profilePhotos: undefined, // Clear file input on open
+      pincode: (student as any).pincode || '',
+      profilePhotos: undefined,
       specialAttention: student.specialAttention || false,
       specialInstructions: student.specialInstructions || '',
     },
   });
 
   const specialAttention = form.watch('specialAttention');
+  const watchedPincode = form.watch('pincode');
 
   useEffect(() => {
     if (isOpen) {
       form.reset({
         ...student,
+        pincode: (student as any).pincode || '',
         profilePhotos: undefined,
         specialAttention: student.specialAttention || false,
         specialInstructions: student.specialInstructions || '',
       });
+      setServiceabilityError(null);
     }
   }, [student, form, isOpen]);
 
-  const onSubmit = (data: StudentFormValues) => {
-    // In a real app, you would upload the file to a server.
-    if (data.profilePhotos && data.profilePhotos.length > 0) {
-        const files = data.profilePhotos as FileList;
-        console.log('Updated Student Data:', data);
-        console.log(`Simulating file upload: Saving ${files.length} new files.`);
-         toast({
-            title: 'Student Updated Successfully',
-            description: `${data.name}'s details have been updated. ${files.length} new photos are ready for processing.`,
-            className: 'bg-accent text-accent-foreground border-accent',
-        });
-    } else {
-         console.log('Updated Student Data (no new photo):', data);
-         toast({
-            title: 'Student Updated Successfully',
-            description: `${data.name}'s details have been updated.`,
-            className: 'bg-accent text-accent-foreground border-accent',
-        });
+  const onSubmit = async (data: StudentFormValues) => {
+    // Serviceability check
+    if (data.homeLocation && data.busId) {
+      const result = isLocationServiceable(data.busId, data.homeLocation.lat, data.homeLocation.lng);
+      if (!result.serviceable) {
+        setServiceabilityError(
+          `This location is ${result.distanceKm} km from the bus route center (max ${result.maxRadiusKm} km). The selected area is not serviceable by this bus.`
+        );
+        return;
+      }
     }
+    setServiceabilityError(null);
 
-    setIsOpen(false);
+    try {
+      const studentRef = ref(db, `students/${data.studentId}`);
+      const updates: any = {
+        name: data.name,
+        grade: data.grade,
+        school: data.school,
+        address: data.address,
+        busId: data.busId,
+        pincode: data.pincode || '',
+        specialAttention: data.specialAttention,
+        specialInstructions: data.specialInstructions || '',
+      };
+
+      // Persist coordinates
+      if (data.homeLocation) {
+        updates.homeLocation = data.homeLocation;
+        updates.latitude = data.homeLocation.lat;
+        updates.longitude = data.homeLocation.lng;
+      }
+      
+      await update(studentRef, updates);
+
+      toast({
+        title: 'Student Updated Successfully',
+        description: `${data.name}'s details have been saved.`,
+        className: 'bg-accent text-accent-foreground border-accent',
+      });
+
+      setIsOpen(false);
+    } catch (error) {
+      console.error('Error updating student:', error);
+      toast({
+        variant: 'destructive',
+        title: 'Update Failed',
+        description: 'Could not save student data to the database.',
+      });
+    }
   };
 
   return (
@@ -242,6 +294,24 @@ export function EditStudentForm({ student, children }: EditStudentFormProps) {
                 />
                 <FormField
                 control={form.control}
+                name="pincode"
+                render={({ field }) => (
+                    <FormItem>
+                    <FormLabel>Pincode</FormLabel>
+                    <FormControl>
+                        <Input
+                          placeholder="e.g., 400001"
+                          maxLength={6}
+                          {...field}
+                        />
+                    </FormControl>
+                    <FormDescription>6-digit Indian pincode to narrow address search</FormDescription>
+                    <FormMessage />
+                    </FormItem>
+                )}
+                />
+                <FormField
+                control={form.control}
                 name="address"
                 render={({ field }) => (
                     <FormItem>
@@ -252,12 +322,21 @@ export function EditStudentForm({ student, children }: EditStudentFormProps) {
                           onChange={field.onChange}
                           onLocationSelect={handleLocationSelect}
                           placeholder="Start typing address..."
+                          pincode={isValidIndianPincode(watchedPincode || '') ? watchedPincode : undefined}
                         />
                     </FormControl>
                     <FormMessage />
                     </FormItem>
                 )}
                 />
+
+                {/* Serviceability Error */}
+                {serviceabilityError && (
+                  <Alert variant="destructive">
+                    <AlertTriangle className="h-4 w-4" />
+                    <AlertDescription>{serviceabilityError}</AlertDescription>
+                  </Alert>
+                )}
                 
                 {/* Map Preview */}
                 {selectedLocation && (

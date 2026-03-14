@@ -1,14 +1,15 @@
 
 'use client';
 
-import { useState, useEffect, useMemo } from "react";
-import Map, { Marker, NavigationControl, FullscreenControl, GeolocateControl } from 'react-map-gl';
+import { useState, useEffect, useMemo, useCallback } from "react";
+import Map, { Marker, NavigationControl, FullscreenControl, GeolocateControl, Source, Layer } from 'react-map-gl';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { MapPin, Loader, AlertTriangle, Bus, User, Home } from "lucide-react"
 import { db } from "@/lib/firebase";
 import { ref, onValue } from "firebase/database";
 import type { StudentJson as StudentType } from "@/lib/data";
+import { getRoute, type RouteResult } from '@/lib/mapbox-directions';
 
 interface LiveMapCardProps {
     busId?: string;
@@ -103,6 +104,82 @@ export function LiveMapCard({ busId }: LiveMapCardProps) {
         clearTimeout(timer);
     }
   }, [busId, isSingleBusView]);
+
+  // Listen for active trip routes and fetch route polylines
+  const [routeGeoJSON, setRouteGeoJSON] = useState<any>(null);
+
+  useEffect(() => {
+    if (busLocations.length === 0) return;
+
+    // Listen to all active trip routes
+    const routeSubscriptions: (() => void)[] = [];
+    const busIds = busLocations.map(b => b.id);
+
+    const fetchAllRoutes = async () => {
+      const allCoords: number[][] = [];
+
+      for (const bid of busIds) {
+        const routeRef = ref(db, `tripRoute/${bid}`);
+        const tripRef = ref(db, `activeTrips/${bid}`);
+        
+        try {
+          // Check if trip is active by reading snapshot once via listener
+          // Use a simple approach: try to fetch route for each bus
+          const unsubRoute = onValue(routeRef, async (snapshot) => {
+            if (snapshot.exists()) {
+              const data = snapshot.val();
+              const busLoc = busLocations.find(b => b.id === bid);
+              if (data.stops && busLoc) {
+                const stops = [...data.stops].sort((a: any, b: any) => a.sequence - b.sequence);
+                const school = data.school || { lat: 19.0176, lng: 72.8562 };
+                const waypoints = [
+                  { lat: busLoc.latitude, lng: busLoc.longitude },
+                  ...stops,
+                  school,
+                ];
+                const result = await getRoute(waypoints);
+                if (result?.geometry) {
+                  // Merge all route coords
+                  setRouteGeoJSON((prev: any) => {
+                    const features = prev?.features ? [...prev.features] : [];
+                    // Replace or add feature for this bus
+                    const idx = features.findIndex((f: any) => f.properties?.busId === bid);
+                    const feature = {
+                      type: 'Feature',
+                      properties: { busId: bid, color: busColors[bid] || '#3b82f6' },
+                      geometry: {
+                        type: 'LineString',
+                        coordinates: result.geometry,
+                      },
+                    };
+                    if (idx >= 0) {
+                      features[idx] = feature;
+                    } else {
+                      features.push(feature);
+                    }
+                    return {
+                      type: 'FeatureCollection',
+                      features,
+                    };
+                  });
+                }
+              }
+            }
+          }, { onlyOnce: false });
+          routeSubscriptions.push(unsubRoute);
+        } catch (e) {
+          // Silently skip
+        }
+      }
+    };
+
+    fetchAllRoutes();
+
+    return () => {
+      routeSubscriptions.forEach(unsub => unsub());
+      setRouteGeoJSON(null);
+    };
+  }, [busLocations]);
   
   const busName = useMemo(() => isSingleBusView ? `Bus-${busId.split('_')[1]}` : 'Fleet-wide', [isSingleBusView, busId]);
 
@@ -149,6 +226,30 @@ export function LiveMapCard({ busId }: LiveMapCardProps) {
                 {/* Fullscreen Control */}
                 <FullscreenControl position="top-right" style={{marginTop: 100, marginRight: 10}} />
                 
+                {/* Route polylines for active trips */}
+                {routeGeoJSON && (
+                  <Source id="admin-routes" type="geojson" data={routeGeoJSON}>
+                    <Layer
+                      id="admin-routes-bg"
+                      type="line"
+                      paint={{
+                        'line-color': ['get', 'color'],
+                        'line-width': 6,
+                        'line-opacity': 0.25,
+                      }}
+                    />
+                    <Layer
+                      id="admin-routes-main"
+                      type="line"
+                      paint={{
+                        'line-color': ['get', 'color'],
+                        'line-width': 3,
+                        'line-opacity': 0.8,
+                      }}
+                    />
+                  </Source>
+                )}
+
                 {/* Geolocate Control */}
                 <GeolocateControl 
                     position="top-right" 

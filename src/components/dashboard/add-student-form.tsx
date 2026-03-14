@@ -33,7 +33,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { PlusCircle, MapPin } from 'lucide-react';
+import { PlusCircle, MapPin, AlertTriangle } from 'lucide-react';
 import busData from '@/lib/buses.json';
 import { Checkbox } from '../ui/checkbox';
 import { Textarea } from '../ui/textarea';
@@ -42,6 +42,8 @@ import { ref, set, get } from 'firebase/database';
 import { ScrollArea } from '../ui/scroll-area';
 import { AddressAutocomplete } from './address-autocomplete';
 import { LocationMapPreview } from './location-map-preview';
+import { isLocationServiceable, isValidIndianPincode } from '@/lib/address-utils';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 
 
 const studentSchema = z.object({
@@ -51,6 +53,7 @@ const studentSchema = z.object({
   school: z.string().min(1, 'School is required'),
   section: z.string().min(1, 'Section is required'),
   age: z.coerce.number().int().positive('Age must be a positive number'),
+  pincode: z.string().min(6, 'Pincode is required').max(6, 'Must be 6 digits').regex(/^[1-9][0-9]{5}$/, 'Enter a valid 6-digit Indian pincode'),
   address: z.string().min(1, 'Address is required'),
   homeLocation: z.object({
     lat: z.number(),
@@ -69,6 +72,7 @@ const buses = Object.values(busData);
 export function AddStudentForm() {
   const [isOpen, setIsOpen] = useState(false);
   const [selectedLocation, setSelectedLocation] = useState<{ lat: number; lng: number; address: string } | null>(null);
+  const [serviceabilityError, setServiceabilityError] = useState<string | null>(null);
   const { toast } = useToast();
 
   const form = useForm<StudentFormValues>({
@@ -78,8 +82,9 @@ export function AddStudentForm() {
       name: '',
       grade: '',
       section: '',
-      age: '' as any, // Initialize with empty string to avoid uncontrolled to controlled error
+      age: '' as any,
       school: 'Greenfield Public School',
+      pincode: '',
       address: '',
       homeLocation: undefined,
       busId: '',
@@ -94,22 +99,56 @@ export function AddStudentForm() {
     setSelectedLocation(location);
     form.setValue('homeLocation', { lat: location.lat, lng: location.lng });
     form.setValue('address', location.address);
+
+    // Check serviceability against selected bus
+    const busId = form.getValues('busId');
+    if (busId) {
+      const result = isLocationServiceable(busId, location.lat, location.lng);
+      if (!result.serviceable) {
+        setServiceabilityError(
+          `This location is ${result.distanceKm} km from the bus route center (max ${result.maxRadiusKm} km). The selected area is not serviceable by this bus.`
+        );
+      } else {
+        setServiceabilityError(null);
+      }
+    }
   };
 
   const studentName = form.watch('name');
   form.setValue('parentId', studentName);
 
   const specialAttention = form.watch('specialAttention');
+  const watchedPincode = form.watch('pincode');
+  const watchedBusId = form.watch('busId');
 
   const onSubmit = async (data: StudentFormValues) => {
+    // Final serviceability check before submitting
+    if (data.homeLocation && data.busId) {
+      const result = isLocationServiceable(data.busId, data.homeLocation.lat, data.homeLocation.lng);
+      if (!result.serviceable) {
+        setServiceabilityError(
+          `This location is ${result.distanceKm} km from the bus route center (max ${result.maxRadiusKm} km). The selected area is not serviceable by this bus.`
+        );
+        return;
+      }
+    }
+    setServiceabilityError(null);
+
     try {
         // 1. Create the student record in /students
         const studentRef = ref(db, `students/${data.studentId}`);
-        const newStudent = {
+        const newStudent: any = {
             ...data,
-            profilePhotos: ["https://placehold.co/100x100.png"], // Add a default placeholder
-            status: "Not Boarded"
+            profilePhotos: ["https://placehold.co/100x100.png"],
+            status: "Not Boarded",
         };
+        
+        // Always save latitude/longitude root-level fields for trip-manager compatibility
+        if (data.homeLocation) {
+            newStudent.latitude = data.homeLocation.lat;
+            newStudent.longitude = data.homeLocation.lng;
+        }
+        
         await set(studentRef, newStudent);
 
         // 2. Auto-generate parent credentials and save to RTDB
@@ -277,7 +316,20 @@ export function AddStudentForm() {
                     render={({ field }) => (
                         <FormItem>
                         <FormLabel className="text-base">Assign Bus *</FormLabel>
-                        <Select onValueChange={field.onChange} defaultValue={field.value}>
+                        <Select onValueChange={(val) => {
+                          field.onChange(val);
+                          // Re-check serviceability when bus changes
+                          if (selectedLocation) {
+                            const result = isLocationServiceable(val, selectedLocation.lat, selectedLocation.lng);
+                            if (!result.serviceable) {
+                              setServiceabilityError(
+                                `This location is ${result.distanceKm} km from the bus route center (max ${result.maxRadiusKm} km). The selected area is not serviceable by this bus.`
+                              );
+                            } else {
+                              setServiceabilityError(null);
+                            }
+                          }
+                        }} defaultValue={field.value}>
                             <FormControl>
                             <SelectTrigger className="h-11">
                                 <SelectValue placeholder="Select a bus" />
@@ -297,6 +349,25 @@ export function AddStudentForm() {
                   />
                   <FormField
                     control={form.control}
+                    name="pincode"
+                    render={({ field }) => (
+                        <FormItem>
+                        <FormLabel className="text-base">Pincode *</FormLabel>
+                        <FormControl>
+                            <Input
+                              placeholder="e.g., 400001"
+                              className="h-11"
+                              maxLength={6}
+                              {...field}
+                            />
+                        </FormControl>
+                        <FormDescription>6-digit Indian pincode to narrow address search</FormDescription>
+                        <FormMessage />
+                        </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
                     name="address"
                     render={({ field }) => (
                         <FormItem>
@@ -306,13 +377,25 @@ export function AddStudentForm() {
                               value={field.value}
                               onChange={field.onChange}
                               onLocationSelect={handleLocationSelect}
-                              placeholder="Start typing address (e.g., 123 Main St, Mumbai)"
+                              placeholder="Start typing address..."
+                              pincode={isValidIndianPincode(watchedPincode || '') ? watchedPincode : undefined}
                             />
                         </FormControl>
+                        {!isValidIndianPincode(watchedPincode || '') && (watchedPincode || '').length > 0 && (
+                          <FormDescription className="text-amber-600">Enter a valid 6-digit pincode above to narrow results</FormDescription>
+                        )}
                         <FormMessage />
                         </FormItem>
                     )}
                   />
+
+                  {/* Serviceability Error */}
+                  {serviceabilityError && (
+                    <Alert variant="destructive">
+                      <AlertTriangle className="h-4 w-4" />
+                      <AlertDescription>{serviceabilityError}</AlertDescription>
+                    </Alert>
+                  )}
                   
                   {/* Map Preview */}
                   {selectedLocation && (

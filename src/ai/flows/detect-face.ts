@@ -279,11 +279,10 @@ export async function detectFace(input: DetectFaceInput): Promise<DetectFaceOutp
             let isPotentialMatch = false;
             let potentialMatches: Array<{ name: string; confidence: number }> = [];
 
-            // TUNED THRESHOLDS: Calibrated for histogram-based pseudo-embeddings
-            // Lower than deep-learning models because histogram features are inherently noisier
-            const HIGH_CONFIDENCE = 0.65;    // Strong match - confident identification
-            const MEDIUM_CONFIDENCE = 0.55;  // Potential match - requires verification
-            const LOW_CONFIDENCE = 0.45;     // Minimum threshold to consider
+            // TUNED THRESHOLDS: Raised to reduce false positives
+            const HIGH_CONFIDENCE = 0.70;    // Strong match - confident identification
+            const MEDIUM_CONFIDENCE = 0.60;  // Potential match - requires verification
+            const LOW_CONFIDENCE = 0.50;     // Minimum threshold to consider
 
             // Use stored embeddings if available (faster)
             if (input.storedEmbeddings && input.storedEmbeddings.length > 0) {
@@ -359,8 +358,8 @@ export async function detectFace(input: DetectFaceInput): Promise<DetectFaceOutp
                   const secondBest = matches[1];
                   const confidenceGap = bestMatch.similarity - secondBest.similarity;
 
-                  // Require a gap (at least 0.08) between best and second match
-                  if (confidenceGap < 0.08 && bestMatch.similarity < 0.80) {
+                  // Require a gap (at least 0.12) between best and second match
+                  if (confidenceGap < 0.12 && bestMatch.similarity < 0.85) {
                     // Too close to call - mark as potential matches for both
                     isPotentialMatch = true;
                     potentialMatches = matches

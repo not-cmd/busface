@@ -8,6 +8,7 @@ import { db } from './firebase';
 import { ref, set, get, remove, serverTimestamp, update } from 'firebase/database';
 import { calculateDistance, calculateETA } from './route-utils';
 import { notifyBusApproaching, notifyApproachingSchool, notifyBusDelay } from './notification-manager';
+import { orderStopsByNearest } from './mapbox-directions';
 
 // School location (Greenfield Public School, Mumbai)
 const SCHOOL_LOCATION = { lat: 19.0176, lng: 72.8562 };
@@ -39,7 +40,12 @@ let lastETAUpdate = 0;
 /**
  * Start a trip for a bus
  */
-export async function startTrip(busId: string, busName: string, driverName: string): Promise<boolean> {
+export async function startTrip(
+    busId: string,
+    busName: string,
+    driverName: string,
+    students?: TripStudent[]
+): Promise<boolean> {
     try {
         const tripRef = ref(db, `activeTrips/${busId}`);
         await set(tripRef, {
@@ -60,6 +66,40 @@ export async function startTrip(busId: string, busName: string, driverName: stri
         // Clear previous trip ETA and delay data
         await remove(ref(db, `tripETA/${busId}`));
         await remove(ref(db, `tripDelays/${busId}`));
+
+        // Save optimized route order for map rendering
+        if (students && students.length > 0) {
+            const stopsWithCoords = students
+                .filter(s => s.latitude && s.longitude)
+                .map(s => ({
+                    id: s.studentId,
+                    name: s.name,
+                    lat: s.latitude!,
+                    lng: s.longitude!,
+                }));
+
+            // Get bus current location for ordering
+            const busLocSnap = await get(ref(db, `busLocations/${busId}`));
+            const busLoc = busLocSnap.val();
+            const startLoc = busLoc
+                ? { lat: busLoc.latitude, lng: busLoc.longitude }
+                : SCHOOL_LOCATION;
+
+            const ordered = orderStopsByNearest(startLoc, stopsWithCoords);
+
+            const routeRef = ref(db, `tripRoute/${busId}`);
+            await set(routeRef, {
+                stops: ordered.map((s, i) => ({
+                    id: s.id,
+                    name: s.name,
+                    lat: s.lat,
+                    lng: s.lng,
+                    sequence: i + 1,
+                })),
+                school: SCHOOL_LOCATION,
+                updatedAt: Date.now(),
+            });
+        }
 
         console.log(`🚌 Trip started for ${busName} (${busId})`);
         return true;
@@ -84,9 +124,10 @@ export async function endTrip(busId: string): Promise<boolean> {
         const busRef = ref(db, `buses/${busId}/status`);
         await set(busRef, 'Idle');
 
-        // Clear ETA and delay data
+        // Clear ETA, delay, and route data
         await remove(ref(db, `tripETA/${busId}`));
         await remove(ref(db, `tripDelays/${busId}`));
+        await remove(ref(db, `tripRoute/${busId}`));
 
         // Clear notification tracking
         notifiedPickup.clear();

@@ -70,6 +70,8 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
     const [busDataState, setBusDataState] = useState<any>({});
     const stableFacesRef = useRef<Map<string, Face>>(new Map()); // Stable face tracking for smooth display
     const [embeddingsLoaded, setEmbeddingsLoaded] = useState(false);
+    // Temporal consistency: track consecutive frame identifications to prevent single-frame false positives
+    const consecutiveMatchesRef = useRef<Map<string, { name: string; count: number }>>(new Map());
 
     // Throttled toast function to prevent spam
     const throttledToast = useCallback((key: string, toastOptions: any, throttleTime = 5000) => {
@@ -257,8 +259,8 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                 video: {
                     width: { ideal: 1280 },
                     height: { ideal: 720 },
-                    facingMode: "user", // Change to "user" for front camera, which is more reliable
-                    frameRate: { ideal: 15 } // Reduce frame rate for better performance
+                    facingMode: "user", // Front camera
+                    frameRate: { ideal: 15 }
                 }
             });
 
@@ -693,8 +695,8 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                         const width = Math.abs(x2 - x1);
                         const height = Math.abs(y2 - y1);
 
-                        // Extract face crop
-                        const faceCrop = extractFaceCrop(processingCanvas, { x, y, width, height });
+                        // Extract face crop — pass isMirrored=true for front camera
+                        const faceCrop = extractFaceCrop(processingCanvas, { x, y, width, height }, true);
 
                         // Generate embedding
                         const faceTensor = tf.browser.fromPixels(faceCrop);
@@ -717,17 +719,39 @@ export function FacialRecognitionFeed({ busId, studentsOnBus, isPrimarySession =
                         let correctBusName: string | undefined;
 
                         if (match) {
-                            studentName = match.studentName;
-                            matchConfidence = match.confidence;
-                            isPotentialMatch = match.isPotentialMatch;
+                            // Temporal consistency: require 2+ consecutive frames for the same person
+                            const trackingKey = `${Math.round(x / 20)}-${Math.round(y / 20)}`; // Spatial bucket
+                            const prev = consecutiveMatchesRef.current.get(trackingKey);
+                            
+                            if (prev && prev.name === match.studentName) {
+                              // Same person as last frame — increment counter
+                              prev.count++;
+                              consecutiveMatchesRef.current.set(trackingKey, prev);
+                            } else {
+                              // Different person or first time — reset counter
+                              consecutiveMatchesRef.current.set(trackingKey, { name: match.studentName, count: 1 });
+                            }
 
-                            // Check if student is on correct bus
-                            const studentInfo = allStudents.find(s => s.name === studentName);
-                            if (studentInfo) {
-                                isWrongBus = studentInfo.busId !== busId;
-                                if (isWrongBus && busDataState[studentInfo.busId]) {
-                                    correctBusName = busDataState[studentInfo.busId].name;
-                                }
+                            const consecutiveCount = consecutiveMatchesRef.current.get(trackingKey)!.count;
+
+                            if (consecutiveCount >= 2) {
+                              // Confirmed match — use the identity
+                              studentName = match.studentName;
+                              matchConfidence = match.confidence;
+                              isPotentialMatch = match.isPotentialMatch;
+
+                              // Check if student is on correct bus
+                              const studentInfo = allStudents.find(s => s.name === studentName);
+                              if (studentInfo) {
+                                  isWrongBus = studentInfo.busId !== busId;
+                                  if (isWrongBus && busDataState[studentInfo.busId]) {
+                                      correctBusName = busDataState[studentInfo.busId].name;
+                                  }
+                              }
+                            } else {
+                              // Not yet confirmed — show as potential for now
+                              matchConfidence = match.confidence;
+                              isPotentialMatch = true;
                             }
                         }
 

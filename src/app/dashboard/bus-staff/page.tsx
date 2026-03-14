@@ -268,7 +268,7 @@ export default function BusStaffDashboard() {
     if (!busId || !currentBus) return;
     setTripStarting(true);
     try {
-      await startTrip(busId, currentBus.name, currentBus.driver?.name || staffName);
+      await startTrip(busId, currentBus.name, currentBus.driver?.name || staffName, studentsOnBus);
       toast({
         title: '🚌 Trip Started',
         description: `Trip for ${currentBus.name} has begun. Parents will receive live updates.`,
